@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -37,10 +38,13 @@ func (b *backend) dialWebSocket(ctx context.Context, incoming http.Header, query
 	client.Timeout = 0
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	for attempt := 0; attempt < 2; attempt++ {
-		headers := b.headers(cred, true, incoming.Get("x-client-request-id"))
+		headers := b.headers(cred, true, "")
 		headers.Del("Accept")
 		headers.Del("Content-Type")
-		for _, key := range []string{"OpenAI-Beta", "session_id", "x-client-request-id", "x-codex-turn-state", "x-codex-turn-metadata"} {
+		if id := cmp.Or(incoming.Get("session-id"), incoming.Get("session_id")); id != "" {
+			setSessionID(headers, id)
+		}
+		for _, key := range []string{"OpenAI-Beta", "x-client-request-id", "x-codex-turn-state", "x-codex-turn-metadata"} {
 			if value := incoming.Get(key); value != "" {
 				headers.Set(key, value)
 			}
