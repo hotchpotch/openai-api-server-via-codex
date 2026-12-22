@@ -225,10 +225,16 @@ func (b *backend) headers(cred credentials, stream bool, requestID string) http.
 		h.Set("OpenAI-Beta", "responses=experimental")
 	}
 	if requestID != "" {
-		h.Set("session_id", requestID)
+		setSessionID(h, requestID)
 		h.Set("x-client-request-id", requestID)
 	}
 	return h
+}
+
+func setSessionID(h http.Header, id string) {
+	// Codex uses session-id for cache affinity. Keep the legacy spelling too.
+	h.Set("session-id", id)
+	h.Set("session_id", id)
 }
 
 func (b *backend) doAuthenticated(makeRequest func(credentials) (*http.Request, error)) (*http.Response, error) {

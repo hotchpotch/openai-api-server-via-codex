@@ -54,6 +54,7 @@ class _FakeCodexHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     counter = 0
     last_payload: ClassVar[dict[str, Any]] = {}
+    last_session_id: ClassVar[str | None] = None
 
     def log_message(self, format: str, *args: Any) -> None:
         del format, args
@@ -97,6 +98,7 @@ class _FakeCodexHandler(BaseHTTPRequestHandler):
 
     def _responses_stream(self, payload: dict[str, Any]) -> None:
         type(self).last_payload = payload
+        type(self).last_session_id = self.headers.get("session-id")
         input_text = json.dumps(payload.get("input"))
         for code in ("server_error", "rate_limit_exceeded"):
             if f"CONTRACT_FAILED_{code}" in input_text:
@@ -748,7 +750,10 @@ async def test_contract_responses_lifecycle_and_streaming(
     assert "continued marker" in continued.output_text, runtime
 
     stream = await contract_client.responses.create(
-        model="gpt-5.6-luna", input="response stream marker", stream=True
+        model="gpt-5.6-luna",
+        input="response stream marker",
+        stream=True,
+        prompt_cache_key="stream-session",
     )
     event_types: list[str] = []
     deltas: list[str] = []
@@ -761,6 +766,7 @@ async def test_contract_responses_lifecycle_and_streaming(
             streamed_id = cast(Any, event).response.id
     assert "response.completed" in event_types, runtime
     assert "response stream marker" in "".join(deltas), runtime
+    assert _FakeCodexHandler.last_session_id == "stream-session", runtime
 
     replay = await contract_client.responses.retrieve(streamed_id, stream=True)
     replay_types = [event.type async for event in replay]
@@ -1364,6 +1370,8 @@ def websocket_runtime(
                     assert event["input"][0]["output"] == "VALUE_OK"
                     finish("resp_result", "VALUE_OK")
                 elif event.get("tools"):
+                    assert connection.request.headers.get("session-id") == "ws-session"
+                    assert connection.request.headers.get("session_id") == "ws-session"
                     assert event["tools"][0]["async"] is True
                     finish("resp_async", "INDEPENDENT_OK", call=True)
                 else:
@@ -1404,8 +1412,17 @@ def websocket_runtime(
     assert not failures, failures
 
 
+@pytest.mark.parametrize(
+    "session_headers",
+    [
+        {"session-id": "ws-session"},
+        {"session_id": "ws-session"},
+        {"session-id": "ws-session", "session_id": "legacy"},
+    ],
+)
 async def test_contract_websocket_async_tools_and_upstream_context(
     websocket_runtime: tuple[str, list[dict[str, Any]]],
+    session_headers: dict[str, str],
 ) -> None:
     from openai.types.responses import ToolParam
 
@@ -1420,7 +1437,9 @@ async def test_contract_websocket_async_tools_and_upstream_context(
     base, received = websocket_runtime
     async with (
         AsyncOpenAI(api_key=API_KEY, base_url=base + "/v1") as client,
-        client.responses.connect(max_retries=0) as connection,
+        client.responses.connect(
+            max_retries=0, extra_headers=session_headers
+        ) as connection,
     ):
         await connection.response.create(
             model=MODEL, input="initial", tools=[cast(ToolParam, ASYNC_TOOL)]

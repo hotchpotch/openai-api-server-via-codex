@@ -199,8 +199,10 @@ func TestGoHTTPContractResponsesLifecycleAndStreaming(t *testing.T) {
 	if !containsString(sliceAny(upstream.JSON["include"]), "reasoning.encrypted_content") {
 		t.Fatalf("upstream include = %#v", upstream.JSON["include"])
 	}
-	if upstream.Headers.Get("session_id") != "go-contract-request" || upstream.Headers.Get("x-client-request-id") != "go-contract-request" {
-		t.Fatalf("upstream headers = %#v", upstream.Headers)
+	for _, name := range []string{"session-id", "session_id", "x-client-request-id"} {
+		if got := upstream.Headers.Get(name); got != "go-contract-request" {
+			t.Fatalf("upstream %s = %q, want go-contract-request", name, got)
+		}
 	}
 	if upstream.Headers.Get("ChatGPT-Account-ID") != "acct_go_test" || upstream.Headers.Get("Authorization") == "Bearer "+contractAPIKey {
 		t.Fatalf("upstream auth headers = %#v", upstream.Headers)
@@ -237,6 +239,9 @@ func TestGoHTTPContractResponsesLifecycleAndStreaming(t *testing.T) {
 	}
 	if continued["previous_response_id"] != createdID {
 		t.Fatalf("continued response = %#v", continued)
+	}
+	if environment.upstream.LastResponseRequest(t).Headers.Values("session-id") != nil {
+		t.Fatal("unexpected session-id without prompt_cache_key")
 	}
 
 	streamResponse, streamData := environment.request(t, http.MethodPost, "/v1/responses", map[string]any{
